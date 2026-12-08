@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning][].
 
 ### Fixed
 
+- ehrdata imports with anndata 0.14: it no longer imports the type alias `Value` from the private `anndata._core.aligned_mapping`, which anndata 0.14.0 dropped. ([#376](https://github.com/theislab/ehrdata/pull/376)) @eroell
 - {func}`~ehrdata.io.omop.setup_variables` and {func}`~ehrdata.io.omop.setup_interval_variables` with short intervals have better tolerance to not raise an `OutOfRangeException`. The bounds of these intervals overflowed a 32-bit integer. ([#367](https://github.com/theislab/ehrdata/pull/367)) @eroell
 
 ### Documentation
