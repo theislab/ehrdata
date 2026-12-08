@@ -16,7 +16,6 @@ from anndata._core.aligned_mapping import (
     AlignedView,
     Layers,
     LayersBase,
-    Value,
     convert_to_dict,
 )
 from anndata._core.views import (
@@ -78,7 +77,7 @@ def _subset(a: np.ndarray | pd.DataFrame, subset_idx: Index):
 class AlignedActual3D(AlignedActual):
     """AlignedActual for 3D data."""
 
-    def __setitem__(self, key: str | None, value: Value) -> None:
+    def __setitem__(self, key: str | None, value: XDataType) -> None:
         # Key None is the unified `.X` slot; its 3D/n_t/tem bookkeeping is owned by the EHRData.X setter, so just store it (the base class also runs anndata's 2D-spec warning).
         if key is None:
             super().__setitem__(key, value)
@@ -94,7 +93,7 @@ class AlignedActual3D(AlignedActual):
 class Layers3D(AlignedActual3D, Layers):
     """Layers for 3D data."""
 
-    def _validate_value(self, val: Value, key: str | None) -> Value:
+    def _validate_value(self, val: XDataType, key: str | None) -> XDataType:
         with _silence_anndata_nd_warning():
             return super()._validate_value(val, key)
 
@@ -102,7 +101,7 @@ class Layers3D(AlignedActual3D, Layers):
 class AlignedView3D(AlignedView):
     """AlignedView for 3D data."""
 
-    def __getitem__(self, key: str | None) -> Value:
+    def __getitem__(self, key: str | None) -> XDataType:
         elem = self.parent_mapping[key]
         if elem is None:
             return None
@@ -117,7 +116,7 @@ class AlignedView3D(AlignedView):
 class LayersView3D(AlignedView3D, LayersBase):
     """LayersView for 3D data."""
 
-    def _validate_value(self, val: Value, key: str | None) -> Value:
+    def _validate_value(self, val: XDataType, key: str | None) -> XDataType:
         with _silence_anndata_nd_warning():
             return super()._validate_value(val, key)
 
@@ -151,7 +150,7 @@ class AlignedMappingProperty3D(AlignedMappingProperty):
         parent: AlignedMapping = getattr(parent_anndata, self.name)
         return parent._view(obj, (tuple(idxs[ax] for ax in (0, 1, 2))))
 
-    def __set__(self, obj: AnnData, value: Mapping[str, Value] | Iterable[tuple[str, Value]]) -> None:
+    def __set__(self, obj: AnnData, value: Mapping[str, XDataType] | Iterable[tuple[str, XDataType]]) -> None:
         _validate_layers_3d(obj, value)
         obj._n_t = _get_layers_3d_dim(value)
         value = convert_to_dict(value)
