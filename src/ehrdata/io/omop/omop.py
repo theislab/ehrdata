@@ -48,6 +48,7 @@ from ehrdata.io.omop._check_arguments import (
 from ehrdata.io.omop._queries import (
     CONVERTED,
     DATA_TABLE_CONCEPT_ID_TRUNK,
+    DATA_TABLE_DATE_KEYS,
     IN_RANGE,
     OBSERVED_ROWS_TABLE,
     ROW_CONCEPT_ID,
@@ -155,8 +156,13 @@ def _set_up_duckdb(
 def _collect_units_per_feature(
     backend_handle, data_table, unit_key="unit_concept_id", key_column="data_table_concept_id"
 ) -> dict:
+    """The units of each observed feature; a feature of a data table without unit_key, such as 'condition_occurrence', has none."""
+    table = f"long_person_timestamp_feature_value_{data_table}"
+    if unit_key not in {row[0] for row in backend_handle.execute(f"DESCRIBE {table}").fetchall()}:
+        features = backend_handle.execute(f"SELECT DISTINCT {key_column} FROM {table} WHERE is_present = 1").fetchall()
+        return {feature: [] for (feature,) in features}
     query = f"""
-    SELECT DISTINCT {key_column}, {unit_key} FROM long_person_timestamp_feature_value_{data_table}
+    SELECT DISTINCT {key_column}, {unit_key} FROM {table}
     WHERE is_present = 1
     """
     result = backend_handle.execute(query).fetchall()
@@ -678,8 +684,34 @@ def setup_variables(
     *,
     backend_handle: duckdb.DuckDBPyConnection,
     layer: str | None = None,
-    data_tables: Sequence[Literal["measurement", "observation", "specimen"]]
-    | Literal["measurement", "observation", "specimen"],
+    data_tables: Sequence[
+        Literal[
+            "measurement",
+            "observation",
+            "specimen",
+            "drug_exposure",
+            "condition_occurrence",
+            "procedure_occurrence",
+            "device_exposure",
+            "drug_era",
+            "dose_era",
+            "condition_era",
+            "episode",
+        ]
+    ]
+    | Literal[
+        "measurement",
+        "observation",
+        "specimen",
+        "drug_exposure",
+        "condition_occurrence",
+        "procedure_occurrence",
+        "device_exposure",
+        "drug_era",
+        "dose_era",
+        "condition_era",
+        "episode",
+    ],
     data_field_to_keep: str | Sequence[str] | dict[str, str | Sequence[str]],
     interval_length_number: int,
     interval_length_unit: str,
@@ -701,6 +733,11 @@ def setup_variables(
 ):
     """Extracts selected tables of a data-point character from the OMOP CDM.
 
+    The tables of a time-span character, such as `condition_occurrence` or `drug_exposure`, are taken as data points at their start:
+    a row is placed at its start date (or datetime), such as `condition_start_date`, as with `keep_date="start"` in :func:`~ehrdata.io.omop.setup_interval_variables`.
+    This gives these tables the options of this function, such as concept sets, `value_range` and `sparse`;
+    for the end of a row, or the intervals that it spans, use :func:`~ehrdata.io.omop.setup_interval_variables`.
+
     The distinct `concept_id`s encountered in the selected tables form the variables in the EHRData object.
     The variables are sorted by the `concept_id` for each `data_table` in ascending order, and stacked together in the order that the `data_tables` are specified.
     With concept sets (see `concept_ids`), the variables are the sets instead.
@@ -716,6 +753,7 @@ def setup_variables(
     A row without a start date in `.obs`, or without an end date unless `clip_to_end_date=False`, gets no data; with `observation_table="person"`, every row needs a `birth_datetime`.
 
     Writes a unit report of the features to `.uns['unit_report_<data_tables>']` of the result.
+    The features of a data table without a `unit_concept_id`, such as `condition_occurrence`, have no unit there (`no_units=True`).
     Writes the data tables, `data_field_to_keep`, the time axis, `aggregation_strategy` and `clip_to_end_date` into `.uns['omop_io_variable_setup']` of the result, with a `setup_id` that also marks the long format tables of the call,
     so that :class:`~ehrdata.integrations.torch.OMOPEHRDataset` reads the values of this call, and notices when a later call has replaced its tables.
     The record describes this call only, also when the result keeps layers of earlier calls.
@@ -731,7 +769,7 @@ def setup_variables(
         backend_handle: The backend handle to the database.
         layer: The layer to store the data in. If not specified, uses `X`.
             The input is not changed. The result keeps `.X` and the other layers of `edata` if `edata` has the same variables, data tables and time axis, as after a call that set up another layer of them.
-        data_tables: The tables to be used.
+        data_tables: The tables to be used. The tables of :func:`~ehrdata.io.omop.setup_interval_variables` are placed at the start of each row.
         data_field_to_keep: The CDM Field in the data tables to be kept. Can be e.g.
             'value_as_number' or 'value_as_concept_id'. Importantly, can be 'is_present'
             to have a one-hot encoding of the presence of the feature in a patient in an
@@ -1006,6 +1044,7 @@ def setup_variables(
             aggregation_strategy="last" if strategies is not None else aggregation_strategy,
             concept_ids=table_concept_ids,
             linked_visit_table=_linked_visit_table(backend_handle, time_defining_table, data_table),
+            keep_date="timepoint" if data_table in DATA_TABLE_DATE_KEYS["timepoint"] else "start",
             concept_sets=concept_sets,
             strategies=strategies,
             value_ranges=value_ranges,
@@ -1212,9 +1251,9 @@ def setup_interval_variables(
     Visit ids are compared as integers, as OMOP defines them.
     A row without a start date in `.obs`, or without an end date unless `clip_to_end_date=False`, gets no data; with `observation_table="person"`, every row needs a `birth_datetime`.
 
-    In contrast to `setup_variables`, tables without unit information can be present here.
+    Tables without unit information can be present here, as in `setup_variables`.
     Those tell no unit to verify or to carry along; the tables that do have a `unit_concept_id` are treated as in `setup_variables`.
-    This function will not write a unit report. Should this be relevant for your work, please do open an issue on https://github.com/theislab/ehrdata.
+    This function will not write a unit report; :func:`~ehrdata.io.omop.setup_variables` does, also for these tables, which it places at the start of each row.
 
     Writes the setup arguments into `.uns['omop_io_variable_setup']` of the result, as :func:`~ehrdata.io.omop.setup_variables` does.
 

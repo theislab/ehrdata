@@ -19,7 +19,6 @@ VALID_OBSERVATION_TABLES_JOIN = [
     "person_visit_occurrence",
     "person_visit_detail",
 ]
-VALID_VARIABLE_TABLES = ["measurement", "observation", "specimen"]
 VALID_INTERVAL_VARIABLE_TABLES = [
     "drug_exposure",
     "condition_occurrence",
@@ -30,6 +29,8 @@ VALID_INTERVAL_VARIABLE_TABLES = [
     "condition_era",
     "episode",
 ]
+# setup_variables also takes the tables of setup_interval_variables, placing each of their rows at its start
+VALID_VARIABLE_TABLES = ["measurement", "observation", "specimen", *VALID_INTERVAL_VARIABLE_TABLES]
 VALID_KEEP_DATES = ["start", "end", "interval"]
 VALID_TIME_PRECISIONS = ["date", "datetime"]
 

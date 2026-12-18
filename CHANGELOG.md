@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning][].
 
 ## [Unreleased]
 
+### Added
+
+- {func}`~ehrdata.io.omop.setup_variables` takes the tables of {func}`~ehrdata.io.omop.setup_interval_variables`, such as `condition_occurrence` and `drug_exposure`, and places each of their rows at its start, as `keep_date="start"` does there. Their unit report lists their features without a unit (`no_units=True`). ([#PR](https://github.com/theislab/ehrdata/pull/PR)) @eroell
+
 ## [0.7.0]
 
 ### Added
