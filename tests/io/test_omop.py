@@ -9,7 +9,7 @@ import sparse
 
 import ehrdata as ed
 from ehrdata.core.constants import DEFAULT_TEM_LAYER_NAME
-from ehrdata.io.omop._queries import _get_unit_fields
+from ehrdata.io.omop._queries import DATA_TABLE_DATE_KEYS, _get_unit_fields
 
 # constants for toy_omop/vanilla
 VANILLA_PERSONS_WITH_OBSERVATION_TABLE_ENTRY = {
@@ -1213,7 +1213,11 @@ def test_setup_interval_variables_illegal_argument_types(
             4,
             False,
             False,
-            re.escape("data_tables must be a subset of ['measurement', 'observation', 'specimen']."),
+            re.escape(
+                "data_tables must be a subset of ['measurement', 'observation', 'specimen', 'drug_exposure', "
+                "'condition_occurrence', 'procedure_occurrence', 'device_exposure', 'drug_era', 'dose_era', "
+                "'condition_era', 'episode']."
+            ),
         ),
         (
             None,
@@ -2677,6 +2681,118 @@ def test_setup_variables_illegal_sparse(
             instantiate_tensor=instantiate_tensor,
             sparse=sparse_argument,
         )
+
+
+TIME_SPAN_TABLES = [
+    "drug_exposure",
+    "condition_occurrence",
+    "procedure_occurrence",
+    "device_exposure",
+    "drug_era",
+    "dose_era",
+    "condition_era",
+    "episode",
+]
+
+
+@pytest.mark.parametrize("observation_table", VANILLA_PERSONS_WITH_OBSERVATION_TABLE_ENTRY)
+@pytest.mark.parametrize("data_table", TIME_SPAN_TABLES)
+@pytest.mark.parametrize("time_precision", ["date", "datetime"])
+@pytest.mark.parametrize(
+    ("data_field_to_keep", "aggregation_strategy"),
+    [("is_present", "last"), ("is_present", "count"), ("start_date", "min"), ("start_date", "first")],
+)
+def test_setup_variables_places_time_span_rows_at_their_start(
+    omop_connection_vanilla, observation_table, data_table, time_precision, data_field_to_keep, aggregation_strategy
+):
+    con = omop_connection_vanilla
+    if data_field_to_keep == "start_date":
+        data_field_to_keep = DATA_TABLE_DATE_KEYS["start"][data_table]["date"]
+    edata = ed.io.omop.setup_obs(backend_handle=con, observation_table=observation_table)
+    kwargs = {
+        "backend_handle": con,
+        "data_tables": [data_table],
+        "data_field_to_keep": [data_field_to_keep],
+        "time_precision": time_precision,
+        "interval_length_number": 1,
+        "interval_length_unit": "day",
+        "num_intervals": 40,
+        "aggregation_strategy": aggregation_strategy,
+    }
+
+    edata_variables = ed.io.omop.setup_variables(edata, **kwargs)
+    edata_interval_variables = ed.io.omop.setup_interval_variables(edata, keep_date="start", **kwargs)
+
+    assert edata_variables.shape == (VANILLA_PERSONS_WITH_OBSERVATION_TABLE_ENTRY[observation_table], 2, 40)
+    np.testing.assert_array_equal(edata_variables.X, edata_interval_variables.X)
+    pd.testing.assert_frame_equal(edata_variables.var, edata_interval_variables.var)
+    assert edata_variables.uns["omop_io_variable_setup"]["data_tables"] == [data_table]
+
+
+@pytest.mark.parametrize("data_tables", [["condition_occurrence"], ["measurement", "condition_occurrence"]])
+def test_setup_variables_time_span_tables_sparse_matches_dense(omop_connection_vanilla, data_tables):
+    con = omop_connection_vanilla
+    edata = ed.io.omop.setup_obs(backend_handle=con, observation_table="person_observation_period")
+    kwargs = {
+        "backend_handle": con,
+        "data_tables": data_tables,
+        "data_field_to_keep": dict.fromkeys(data_tables, "is_present"),
+        "interval_length_number": 1,
+        "interval_length_unit": "day",
+        "num_intervals": 40,
+    }
+
+    edata_dense = ed.io.omop.setup_variables(edata, **kwargs)
+    edata_sparse = ed.io.omop.setup_variables(edata, sparse=True, **kwargs)
+
+    assert isinstance(edata_sparse.X, sparse.COO)
+    np.testing.assert_array_equal(edata_sparse.X.todense(), edata_dense.X)
+    pd.testing.assert_frame_equal(edata_sparse.var, edata_dense.var)
+
+
+def test_setup_variables_time_span_table_concept_sets(omop_connection_vanilla):
+    con = omop_connection_vanilla
+    edata = ed.io.omop.setup_obs(backend_handle=con, observation_table="person_observation_period")
+    kwargs = {
+        "backend_handle": con,
+        "data_tables": ["condition_occurrence"],
+        "data_field_to_keep": ["is_present"],
+        "interval_length_number": 1,
+        "interval_length_unit": "day",
+        "num_intervals": 40,
+    }
+
+    edata_concepts = ed.io.omop.setup_variables(edata, **kwargs)
+    edata_set = ed.io.omop.setup_variables(
+        edata, concept_ids={"conditions": list(CONDITION_OCCURRENCE_VAR["data_table_concept_id"])}, **kwargs
+    )
+
+    assert list(edata_set.var_names) == ["conditions"]
+    np.testing.assert_array_equal(edata_set.X[:, 0, :], np.fmax(edata_concepts.X[:, 0, :], edata_concepts.X[:, 1, :]))
+
+
+def test_setup_variables_unit_report_of_a_table_without_units(omop_connection_vanilla):
+    con = omop_connection_vanilla
+    assert "unit_concept_id" not in _get_unit_fields(con, "condition_occurrence")
+    edata = ed.io.omop.setup_obs(backend_handle=con, observation_table="person_observation_period")
+
+    edata = ed.io.omop.setup_variables(
+        edata,
+        backend_handle=con,
+        data_tables=["condition_occurrence"],
+        data_field_to_keep=["is_present"],
+        interval_length_number=1,
+        interval_length_unit="day",
+        num_intervals=40,
+        enrich_var_with_unit_info=True,
+    )
+
+    unit_report = edata.uns["unit_report_condition_occurrence"]
+    assert sorted(unit_report["concept_id"]) == sorted(CONDITION_OCCURRENCE_VAR["data_table_concept_id"])
+    assert unit_report["no_units"].all()
+    assert not unit_report["multiple_units"].any()
+    assert unit_report["unit_concept_id"].isna().all()
+    assert edata.var["unit_concept_id"].isna().all()
 
 
 def test_setup_variables_mode_breaks_ties_by_smallest_value(omop_connection_vanilla):
